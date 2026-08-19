@@ -333,7 +333,7 @@ test_parse_expr__(int steps)
             if (steps > 1) {
                 expr = expr_simplify(expr);
                 expr = expr_evaluate_condition(expr, is_chassis_resident_cb,
-                                               &ports);
+                                               is_chassis_resident_cb, &ports);
             }
             if (steps > 2) {
                 expr = expr_normalize(expr);
@@ -907,7 +907,7 @@ test_tree_shape_exhaustively(struct expr *expr, struct shash *symtab,
     memset(&f, 0, sizeof f);
     for (;;) {
         for (int i = n_terminals - 1; ; i--) {
-            if (!i) {
+                tree_shape_is_chassis_resident_cb, NULL);
                 ds_destroy(&s);
                 return n_tested;
             }

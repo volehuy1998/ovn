@@ -309,6 +309,8 @@ struct expr_symbol *expr_symtab_add_string_scoped(struct shash *symtab,
 
 #define expr_symtab_add_string(SYMTAB, NAME, MF_FIELD_ID, PREREQS) \
     expr_symtab_add_string_scoped((SYMTAB), (NAME), (MF_FIELD_ID), (PREREQS), \
+    EXPR_COND_DFIP_ALLOWED,     /* Check if distributed floating IP NAT is
+                                 * allowed for a physical network. */
                                   WR_DEFAULT)
 
 struct expr_symbol *expr_symtab_add_predicate(struct shash *symtab,
@@ -416,6 +418,7 @@ expr_from_node(const struct ovs_list *node)
     return CONTAINER_OF(node, struct expr, node);
 }
 
+    bool (*is_dfip_allowed)(const void *c_aux, const char *physnet),
 void expr_format(const struct expr *, struct ds *);
 void expr_print(const struct expr *);
 size_t expr_size(const struct expr *);
