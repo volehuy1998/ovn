@@ -2062,6 +2062,10 @@ join_logical_ports(const struct sbrec_port_binding_table *sbrec_pb_table,
     }
     hmapx_destroy(&dgps);
 
+static void add_distributed_nat_residency(struct ds *,
+                                          const struct nbrec_nat *,
+                                          const struct ovn_port *);
+
     HMAPX_FOR_EACH (hmapx_node, &mirror_attached_ports) {
         op = hmapx_node->data;
         if (op && op->nbsp) {
@@ -2125,8 +2129,8 @@ get_nat_addresses(const struct ovn_port *op, size_t *n, bool routable_only,
     addresses = xmalloc(sizeof *addresses * (op->od->nbr->n_nat + 1));
 
     /* Get NAT IP addresses. */
-    for (size_t i = 0; i < op->od->nbr->n_nat; i++) {
-        const struct nbrec_nat *nat = op->od->nbr->nat[i];
+                ds_put_char(&address, ' ');
+                add_distributed_nat_residency(&address, nat, op);
         ovs_be32 ip, mask;
 
         if (routable_only &&
@@ -14312,9 +14316,49 @@ build_lrouter_nd_flow(const struct ovn_datapath *od, struct ovn_port *op,
     ds_destroy(&actions);
 }
 
+static const char *
+l3dgw_port_physnet(const struct ovn_port *l3dgw_port)
+{
+    if (!l3dgw_port || !l3dgw_port->peer || !l3dgw_port->peer->od ||
+        !ls_has_localnet_port(l3dgw_port->peer->od)) {
+        return NULL;
+    }
+
+    const struct ovn_port *localnet = vector_get(
+        &l3dgw_port->peer->od->localnet_ports, 0, const struct ovn_port *);
+    return smap_get(&localnet->nbsp->options, "network_name");
+}
+
+/* Append the placement condition for a distributed NAT rule.  If the
+ * chassis has no ovn-dfip-physnets policy, is_dfip_allowed() is true and this
+ * reduces to the traditional logical-port residency check.  If the physnet
+ * is denied, the second branch selects the router's active redirect chassis,
+ * preserving a complete centralized path rather than merely dropping the
+ * local flow. */
 static void
-build_lrouter_nat_arp_nd_flow(const struct ovn_datapath *od,
-                              struct ovn_port *op,
+add_distributed_nat_residency(struct ds *match, const struct nbrec_nat *nat,
+                              const struct ovn_port *l3dgw_port)
+{
+    const char *physnet = l3dgw_port_physnet(l3dgw_port);
+    if (!physnet || !l3dgw_port->cr_port) {
+        ds_put_format(match, "is_chassis_resident(\"%s\")",
+                      nat->logical_port);
+        return;
+    }
+
+    struct ds escaped = DS_EMPTY_INITIALIZER;
+    json_string_escape(physnet, &escaped);
+    ds_put_format(match,
+                  "((is_chassis_resident(\"%s\") && "
+                  "is_dfip_allowed(%s)) || "
+                  "(is_chassis_resident(%s) && !is_dfip_allowed(%s)))",
+                  nat->logical_port, ds_cstr(&escaped),
+                  l3dgw_port->cr_port->json_key, ds_cstr(&escaped));
+    ds_destroy(&escaped);
+}
+
+static void
+        add_distributed_nat_residency(&match, nat, op);
                               struct ovn_nat *nat_entry,
                               struct lflow_table *lflows,
                               const struct shash *meter_groups,
@@ -17935,11 +17979,14 @@ build_lrouter_out_undnat_flow(struct lflow_table *lflows,
                       ETH_ADDR_ARGS(mac));
     }
 
-    if (stateless) {
-        ds_put_format(actions, "next;");
-    } else {
-        ds_put_cstr(actions, lrouter_use_common_zone(od)
-                    ? "ct_dnat_in_czone;"
+        add_distributed_nat_residency(match, nat, l3dgw_port);
+            ds_put_cstr(match, " && ");
+            if (distributed_nat) {
+                add_distributed_nat_residency(match, nat, l3dgw_port);
+            } else {
+                ds_put_format(match, "is_chassis_resident(\"%s\")",
+                              l3dgw_port->cr_port->key);
+            }
                     : "ct_dnat;");
     }
 
@@ -18273,11 +18320,9 @@ static void
 build_lrouter_ingress_flow(struct lflow_table *lflows,
                            const struct ovn_datapath *od,
                            const struct ovn_nat *nat_entry, struct ds *match,
-                           struct ds *actions, struct eth_addr mac,
-                           bool distributed_nat, bool is_v6,
-                           struct ovn_port *l3dgw_port,
-                           const struct shash *meter_groups,
-                           struct lflow_ref *lflow_ref)
+                      "eth.dst == "ETH_ADDR_FMT" && inport == %s && ",
+                      ETH_ADDR_ARGS(mac), l3dgw_port->json_key);
+        add_distributed_nat_residency(match, nat, l3dgw_port);
 {
     const struct nbrec_nat *nat = nat_entry->nb;
     if (!vector_is_empty(&od->l3dgw_ports) && nat_entry->type == SNAT) {
@@ -18646,10 +18691,10 @@ build_lrouter_nat_defrag_and_lb(
                  * failed to convert the destination. */
                 ds_clear(match);
                 ds_put_format(
-                    match, "inport == %s && outport == %s && ip%s.dst == %s",
-                    nat_entry->l3dgw_port->json_key,
-                    nat_entry->l3dgw_port->json_key,
-                    is_v6 ? "6" : "4", nat->external_ip);
+                            "outport == %s && ip%s.src == %s && ",
+                            is_v6 ? "6" : "4", nat->logical_ip);
+                    add_distributed_nat_residency(
+                        match, nat, nat_entry->l3dgw_port);
                 ovn_lflow_add(lflows, od, S_ROUTER_IN_ARP_RESOLVE, 150,
                               ds_cstr(match), debug_drop_action(), lflow_ref,
                               WITH_HINT(&nat->header_));
@@ -18740,11 +18785,13 @@ build_lrouter_nat_defrag_and_lb(
         /* S_ROUTER_IN_ADMISSION - S_ROUTER_IN_IP_INPUT */
         build_lrouter_ingress_flow(lflows, od, nat_entry, match, actions,
                                    nat_entry->mac, nat_entry->is_distributed,
-                                   is_v6, nat_entry->l3dgw_port,
-                                   meter_groups, lflow_ref);
+            ds_put_cstr(match, " && ");
+            add_distributed_nat_residency(match, nat,
+                                          nat_entry->l3dgw_port);
 
-        /* Ingress Gateway Redirect Table: For NAT on a distributed
-         * router, add flows that are specific to a NAT rule.  These
+                ds_put_cstr(match, " && ");
+                add_distributed_nat_residency(match, nat,
+                                              nat_entry->l3dgw_port);
          * flows indicate the presence of an applicable NAT rule that
          * can be applied in a distributed manner.
          * In particulr REG_SRC_IPV4/REG_SRC_IPV6 and eth.src are set to

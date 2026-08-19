@@ -307,6 +307,25 @@
         vlan type logical switch.
       </dd>
 
+      <dt><code>external_ids:ovn-dfip-physnets</code></dt>
+      <dd>
+        <p>
+          An optional comma-separated allow-list of physical network names
+          on which this chassis may execute distributed floating IP NAT.
+          When present, distributed NAT for a physical network not in the
+          list is placed on the router's active gateway chassis instead.
+          An empty value therefore centralizes all distributed floating IPs
+          on this chassis.  When the key is absent, the historical
+          unrestricted behavior is preserved.
+        </p>
+        <p>
+          This setting is independent of
+          <code>external_ids:ovn-bridge-mappings</code>: bridge mappings
+          describe provider connectivity, whereas this setting restricts
+          NAT placement.
+        </p>
+      </dd>
+
       <dt><code>external_ids:ovn-is-interconn</code></dt>
       <dd>
         The boolean flag indicates if the chassis is used as an

@@ -51,6 +51,7 @@ struct ovs_chassis_cfg {
     const char *cms_options;
     const char *monitor_all;
     const char *chassis_macs;
+    const char *dfip_physnets;
     const char *enable_lflow_cache;
     const char *limit_lflow_cache;
     const char *memlimit_lflow_cache;
@@ -139,6 +140,13 @@ get_chassis_mac_mappings(const struct smap *ext_ids, const char *chassis_id)
 {
     return get_chassis_external_id_value(ext_ids, chassis_id,
                                          "ovn-chassis-mac-mappings", "");
+}
+
+static const char *
+get_dfip_physnets(const struct smap *ext_ids, const char *chassis_id)
+{
+    return get_chassis_external_id_value(ext_ids, chassis_id,
+                                         "ovn-dfip-physnets", NULL);
 }
 
 static const char *
@@ -381,6 +389,7 @@ chassis_parse_ovs_config(const struct ovsrec_open_vswitch_table *ovs_table,
                                   &ovs_cfg->iface_types);
 
     ovs_cfg->is_interconn = get_is_interconn(&cfg->external_ids, chassis_id);
+    ovs_cfg->dfip_physnets = get_dfip_physnets(&cfg->external_ids, chassis_id);
     ovs_cfg->sample_with_regs =
         ovs_feature_is_supported(OVS_SAMPLE_REG_SUPPORT);
     ovs_cfg->ct_label_flush =
@@ -409,6 +418,9 @@ chassis_build_other_config(const struct ovs_chassis_cfg *ovs_cfg,
     smap_replace(config, "ovn-trim-timeout-ms", ovs_cfg->trim_timeout_ms);
     smap_replace(config, "iface-types", ds_cstr_ro(&ovs_cfg->iface_types));
     smap_replace(config, "ovn-chassis-mac-mappings", ovs_cfg->chassis_macs);
+    if (ovs_cfg->dfip_physnets) {
+        smap_replace(config, "ovn-dfip-physnets", ovs_cfg->dfip_physnets);
+    }
     smap_replace(config, "ovn-evpn-vxlan-ports", ovs_cfg->evpn_vxlan_port);
     smap_replace(config, "ovn-evpn-local-ip", ovs_cfg->evpn_local_ip);
     smap_replace(config, "is-interconn",
@@ -512,6 +524,13 @@ chassis_other_config_changed(const struct ovs_chassis_cfg *ovs_cfg,
         get_chassis_mac_mappings(&chassis_rec->other_config,
                                  chassis_rec->name);
     if (strcmp(ovs_cfg->chassis_macs, chassis_mac_mappings)) {
+        return true;
+    }
+
+    const char *chassis_dfip_physnets = smap_get(
+        &chassis_rec->other_config, "ovn-dfip-physnets");
+    if (!nullable_string_is_equal(ovs_cfg->dfip_physnets,
+                                  chassis_dfip_physnets)) {
         return true;
     }
 
@@ -763,6 +782,7 @@ update_supported_sset(struct sset *supported)
     sset_add(supported, "ovn-trim-timeout-ms");
     sset_add(supported, "iface-types");
     sset_add(supported, "ovn-chassis-mac-mappings");
+    sset_add(supported, "ovn-dfip-physnets");
     sset_add(supported, "is-interconn");
     sset_add(supported, "ovn-evpn-vxlan-ports");
     sset_add(supported, "ovn-evpn-local-ip");

@@ -201,6 +201,25 @@ is_chassis_resident_cb(const void *c_aux_, const char *port_name)
 {
     const struct condition_aux *c_aux = c_aux_;
 
+static bool
+is_dfip_allowed_cb(const void *c_aux_, const char *physnet)
+{
+    const struct condition_aux *c_aux = c_aux_;
+    const char *configured = smap_get(&c_aux->chassis->other_config,
+                                      "ovn-dfip-physnets");
+
+    /* An absent option preserves the historical, unrestricted behavior. */
+    if (!configured) {
+        return true;
+    }
+
+    struct sset allowed = SSET_INITIALIZER(&allowed);
+    sset_from_delimited_string(&allowed, configured, ",");
+    bool result = sset_contains(&allowed, physnet);
+    sset_destroy(&allowed);
+    return result;
+}
+
     /* Store the port name that used to lookup the lport to object reference,
      * so that in the future when the lport's port-binding changes the logical
      * flow that references this lport can be reprocessed. */
@@ -519,7 +538,7 @@ consider_lflow_for_added_as_ips__(
      * original size of the address set. It is possible that there are other
      * address sets used by this logical flow and their size can be big. In
      * such case the parsing cost is still high. In practice, big address
-     * sets are likely to be updated more frequently that small address sets,
+                                   is_dfip_allowed_cb, &cond_aux);
      * so this approach should still be effective overall.
      *
      * XXX: if necessary, we can optimize this by checking all the address set
@@ -1189,7 +1208,7 @@ consider_logical_flow__(const struct sbrec_logical_flow *lflow,
                                      &template_vars_ref,
                                      l_ctx_out->lflow_deps_mgr,
                                      &pg_addr_set_ref);
-        if (!expr) {
+                                       is_dfip_allowed_cb, &cond_aux);
             goto done;
         }
         break;

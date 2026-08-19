@@ -391,6 +391,11 @@ static void
 expr_format_andor(const struct expr *e, const char *op, struct ds *s)
 {
     struct expr *sub;
+    case EXPR_COND_DFIP_ALLOWED:
+        ds_put_format(s, "is_dfip_allowed(");
+        json_string_escape(e->cond.string, s);
+        ds_put_char(s, ')');
+        break;
     int i = 0;
 
     LIST_FOR_EACH (sub, node, &e->andor) {
@@ -1239,10 +1244,14 @@ expr_const_sets_add_strings(struct shash *const_sets, const char *name,
         vector_push(&cs->values, &c);
     }
 
-    expr_const_sets_add(const_sets, name, cs);
-}
+parse_condition(struct expr_context *ctx, enum expr_cond_type type)
+    e->cond.type = type;
 
-void
+                return parse_condition(ctx, EXPR_COND_CHASSIS_RESIDENT);
+            } else if (lexer_match_id(ctx->lexer, "is_dfip_allowed")) {
+                lexer_get(ctx->lexer); /* Skip "(". */
+                *atomic = true;
+                return parse_condition(ctx, EXPR_COND_DFIP_ALLOWED);
 expr_const_sets_remove(struct shash *const_sets, const char *name)
 {
     struct expr_constant_set *cs = shash_find_and_delete(const_sets, name);
@@ -2192,8 +2201,17 @@ expr_simplify_relational(struct expr *expr)
     bool eq = expr->cmp.relop == EXPR_R_LE || expr->cmp.relop == EXPR_R_GE;
     if (bitwise_scan(value, sizeof *value, !lt, start, end) == end) {
         if (eq) {
-            expr_destroy(expr);
-            return expr_create_boolean(true);
+                          bool (*is_dfip_allowed)(const void *c_aux,
+                                                  const char *physnet),
+    case EXPR_COND_DFIP_ALLOWED:
+        result = is_dfip_allowed(c_aux, expr->cond.string);
+        break;
+
+                        bool (*is_dfip_allowed)(const void *c_aux,
+                                                const char *physnet),
+                                                     is_dfip_allowed, c_aux);
+        return expr_evaluate_condition__(expr, is_chassis_resident,
+                                         is_dfip_allowed, c_aux);
         } else {
             return expr_simplify_ne(expr);
         }
@@ -3714,7 +3732,14 @@ expr_type_check(const struct expr_field *f, int n_bits, bool rw,
                              f->ofs, f->ofs + f->n_bits - 1,
                              n_bits);
         } else if (n_bits) {
-            return xasprintf("Cannot use string field %s where numeric "
+static bool
+microflow_is_dfip_allowed_cb(const void *c_aux OVS_UNUSED,
+                             const char *physnet OVS_UNUSED)
+{
+    return true;
+}
+
+                                microflow_is_dfip_allowed_cb, NULL);
                              "field is required.", f->symbol->name);
         } else {
             return xasprintf("Cannot use numeric field %s where string "

@@ -1027,7 +1027,7 @@ parse_lflow_for_datapath(const struct sbrec_logical_flow *sblf,
             expr_destroy(match);
             return;
         }
-        error = ovnacts_parse_string(lex_str_get(&actions_s), &pp, &ovnacts,
+                                            ovntrace_is_chassis_resident, NULL);
                                      &prereqs);
         lex_str_free(&actions_s);
         if (error) {
